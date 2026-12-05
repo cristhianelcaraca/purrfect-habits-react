@@ -6,6 +6,7 @@ import { DEFAULTS, PRIZES, key, pad, streakOf, hname } from './data'
 import Auth from './Auth'
 import Mochi from './Mochi'
 import { meow } from './meow'
+import { showNotif } from './notify'
 import { Today, Week, Month, Stats, Goals } from './Views'
 
 const PETS = [
@@ -109,7 +110,7 @@ function Dashboard({ user, toggleLang }) {
         .filter(h => d.settings.reminders[h.id] === t && !(d.logs[key(n)] || []).includes(h.id))
         .forEach(h => {
           sy('wink', l('Miau! Está na hora de: ', 'Meow! It’s time for: ') + hname(h, l))
-          if ('Notification' in window && Notification.permission === 'granted') new Notification('Purrfect Habits', { body: hname(h, l) })
+          showNotif('Purrfect Habits', hname(h, l))
         })
     }, 15000)
     return () => clearInterval(id)

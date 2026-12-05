@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { CATS, key, pad, streakOf, bestStreakOf, hname, MAX_BACK, shiftDay, daysBetween } from './data'
 import { useL } from './i18n'
+import { askPermission, showNotif, canNotify } from './notify'
 
 const card = 'bg-white border-2 border-ink shadow-neo rounded-3xl p-4'
 const catOf = id => CATS.find(c => c.id === id)
@@ -216,7 +217,18 @@ export function Stats({ habits, logs, xp, prizes }) {
 /* ---------- METAS E LEMBRETES ---------- */
 export function Goals({ habits, settings, onGoal, onRem }) {
   const L = useL()
-  const notif = () => 'Notification' in window && Notification.requestPermission()
+  const [perm, setPerm] = useState(() => (canNotify() ? Notification.permission : ''))
+  const notif = async () => { // pede autorização e confirma com uma notificação de teste
+    const r = await askPermission()
+    setPerm(r)
+    if (r === 'granted') showNotif('Purrfect Habits', L('Notificações ativadas! 🐾', 'Notifications enabled! 🐾'))
+  }
+  const permMsg = {
+    granted: L('✅ Notificações ativadas neste dispositivo.', '✅ Notifications enabled on this device.'),
+    denied: L('🚫 Bloqueadas. Ativa-as nas definições do browser, nas permissões deste site.', '🚫 Blocked. Enable them in your browser’s site settings.'),
+    'ios-install': L('📱 No iPhone, primeiro adiciona a app ao ecrã inicial (Partilhar → Adicionar ao ecrã principal) e abre-a por lá.', '📱 On iPhone, first add the app to your Home Screen (Share → Add to Home Screen) and open it from there.'),
+    unsupported: L('Este browser não suporta notificações.', 'This browser does not support notifications.'),
+  }[perm]
   return (
     <>
       <div className={`${card} space-y-3`}>
@@ -233,7 +245,8 @@ export function Goals({ habits, settings, onGoal, onRem }) {
           <h2 className="font-display font-bold text-2xl">🔔 {L('Lembretes', 'Reminders')}</h2>
           <button onClick={notif} className="text-xs font-bold px-3 py-1.5 rounded-full border-2 border-ink bg-sunny-light">{L('Ativar notificações', 'Enable notifications')}</button>
         </div>
-        <p className="text-xs text-slate-500 mb-2">{L('Os lembretes funcionam enquanto a app estiver aberta.', 'Reminders work while the app is open.')}</p>
+        <p className="text-xs text-slate-500 mb-2">{L('Os lembretes só tocam com a app aberta (no telemóvel, mantém-na aberta ou instalada).', 'Reminders only ring while the app is open (on mobile, keep it open or installed).')}</p>
+        {permMsg && <p className="text-xs font-bold mb-2">{permMsg}</p>}
         <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
           {habits.map(h => (
             <label key={h.id} className="flex items-center justify-between gap-2 text-sm font-semibold">
