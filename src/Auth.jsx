@@ -3,11 +3,11 @@ import { supabase } from './supabase'
 import { useL } from './i18n'
 import Mochi from './Mochi'
 
-export default function Auth({ toggleLang }) {
+export default function Auth({ toggleLang, expired }) {
   const L = useL()
   const [mode, setMode] = useState('login') // 'login' | 'r1' (dados pessoais) | 'r2' (utilizador e senha)
   const [f, setF] = useState({ name: '', birth: '', email: '', username: '', pass: '', pass2: '' })
-  const [msg, setMsg] = useState({ err: '', ok: '' })
+  const [msg, setMsg] = useState({ err: expired ? L('O link expirou ou já foi usado. Pede um novo.', 'The link expired or was already used. Request a new one.') : '', ok: '' })
   const [busy, setBusy] = useState(false)
   const set = k => e => setF({ ...f, [k]: e.target.value }) // atualiza um campo do formulário
   const fail = err => setMsg({ err, ok: '' })
@@ -22,6 +22,16 @@ export default function Auth({ toggleLang }) {
       setBusy(false)
       if (error) fail(L('Email ou senha incorretos.', 'Wrong email or password.'))
       return // se correu bem, o App deteta a sessão e mostra o painel
+    }
+
+    if (mode === 'forgot') { // "Esqueci a minha senha": envia um email com um link
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) return fail(L('Email inválido.', 'Invalid email.'))
+      setBusy(true)
+      const { error } = await supabase.auth.resetPasswordForEmail(f.email.trim(), { redirectTo: window.location.origin })
+      setBusy(false)
+      if (error) return fail(error.message.toLowerCase().includes('rate') ? L('Demasiados pedidos. Tenta outra vez daqui a alguns minutos.', 'Too many requests. Try again in a few minutes.') : error.message)
+      // A mesma mensagem aparece exista ou não o email (assim ninguém descobre quem tem conta)
+      return setMsg({ err: '', ok: L('Se este email estiver registado, vais receber um link para criar uma nova senha.', 'If this email is registered, you’ll receive a link to set a new password.') })
     }
 
     if (mode === 'r1') { // passo 1
@@ -50,7 +60,7 @@ export default function Auth({ toggleLang }) {
     }
   }
 
-  const label = mode === 'login' ? L('Entrar 🚀', 'Log in 🚀') : mode === 'r1' ? L('Continuar →', 'Continue →') : L('Criar conta 🎉', 'Create account 🎉')
+  const label = mode === 'forgot' ? L('Enviar link 📧', 'Send link 📧') : mode === 'login' ? L('Entrar 🚀', 'Log in 🚀') : mode === 'r1' ? L('Continuar →', 'Continue →') : L('Criar conta 🎉', 'Create account 🎉')
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4">
@@ -64,6 +74,10 @@ export default function Auth({ toggleLang }) {
           {mode === 'login' && <>
             <input className="fld" type="email" autoComplete="email" aria-label="Email" placeholder="Email" value={f.email} onChange={set('email')} />
             <input className="fld" type="password" autoComplete="current-password" aria-label="Password" placeholder={L('Senha', 'Password')} value={f.pass} onChange={set('pass')} />
+          </>}
+          {mode === 'forgot' && <>
+            <p className="text-xs font-bold text-slate-500">{L('Indica o email da tua conta e enviamos-te um link.', 'Enter your account email and we’ll send you a link.')}</p>
+            <input className="fld" type="email" autoComplete="email" aria-label="Email" placeholder="Email" value={f.email} onChange={set('email')} />
           </>}
           {mode === 'r1' && <>
             <p className="text-xs font-bold text-slate-500">{L('Passo 1 de 2 · Cadastro', 'Step 1 of 2 · Sign up')}</p>
@@ -83,9 +97,45 @@ export default function Auth({ toggleLang }) {
         <p role="alert" className="text-sm font-bold text-coral-dark min-h-[1.25rem]">{msg.err}</p>
         {msg.ok && <p className="text-sm font-bold text-mint-dark">{msg.ok}</p>}
         <button disabled={busy} className="neo-btn w-full bg-lavender text-white font-display font-bold text-lg py-3 rounded-2xl border-2 border-ink shadow-neo disabled:opacity-60">{label}</button>
+        {mode === 'login' && <button type="button" className="block mx-auto text-xs font-bold underline" onClick={() => { setMsg({ err: '', ok: '' }); setMode('forgot') }}>{L('Esqueci a minha senha', 'Forgot my password')}</button>}
         <button type="button" className="text-sm font-bold underline" onClick={() => { setMsg({ err: '', ok: '' }); setMode(mode === 'login' ? 'r1' : 'login') }}>
           {mode === 'login' ? L('Ainda não tens conta? Cadastra-te', 'No account yet? Sign up') : L('Já tenho conta · Entrar', 'I have an account · Log in')}
         </button>
+      </form>
+    </div>
+  )
+}
+
+// Ecrã para escolher a nova senha (aparece quando a pessoa abre o link recebido por email)
+export function NewPassword({ onDone }) {
+  const L = useL()
+  const [p1, setP1] = useState('')
+  const [p2, setP2] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(e) {
+    e.preventDefault()
+    setErr('')
+    if (p1.length < 6) return setErr(L('A senha precisa de pelo menos 6 caracteres.', 'Password needs at least 6 characters.'))
+    if (p1 !== p2) return setErr(L('As senhas não coincidem.', 'Passwords do not match.'))
+    setBusy(true)
+    const { error } = await supabase.auth.updateUser({ password: p1 }) // o link já deu uma sessão temporária
+    setBusy(false)
+    if (error) return setErr(error.message)
+    window.history.replaceState(null, '', window.location.pathname) // limpa o link da barra de endereço
+    onDone()
+  }
+
+  return (
+    <div className="min-h-screen flex items-center justify-center p-4">
+      <form onSubmit={submit} className="bg-white border-2 border-ink shadow-neo rounded-3xl p-6 w-full max-w-sm text-center space-y-3">
+        <Mochi className="w-32 h-32 mx-auto idle" />
+        <h1 className="font-display font-bold text-2xl">{L('Nova senha', 'New password')}</h1>
+        <input className="fld" type="password" autoComplete="new-password" aria-label="Password" placeholder={L('Nova senha (mín. 6 caracteres)', 'New password (min. 6 characters)')} value={p1} onChange={e => setP1(e.target.value)} />
+        <input className="fld" type="password" autoComplete="new-password" aria-label="Repeat password" placeholder={L('Repetir senha', 'Repeat password')} value={p2} onChange={e => setP2(e.target.value)} />
+        <p role="alert" className="text-sm font-bold text-coral-dark min-h-[1.25rem]">{err}</p>
+        <button disabled={busy} className="neo-btn w-full bg-lavender text-white font-display font-bold text-lg py-3 rounded-2xl border-2 border-ink shadow-neo disabled:opacity-60">{L('Guardar senha ✅', 'Save password ✅')}</button>
       </form>
     </div>
   )

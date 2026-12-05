@@ -3,7 +3,7 @@ import confetti from 'canvas-confetti'
 import { supabase } from './supabase'
 import { LangCtx, useL } from './i18n'
 import { DEFAULTS, PRIZES, key, pad, streakOf, hname } from './data'
-import Auth from './Auth'
+import Auth, { NewPassword } from './Auth'
 import Mochi from './Mochi'
 import { meow } from './meow'
 import { showNotif } from './notify'
@@ -19,17 +19,22 @@ const PETS = [
 // Por isso passamos todas as gravações por aqui, para garantir que são mesmo executadas.
 const run = q => q.then(({ error }) => { if (error) console.error('Supabase:', error.message) })
 
+// Lidos logo ao carregar a página, antes de o Supabase limpar o endereço
+const RECOVERY = window.location.hash.includes('type=recovery') // veio do link "nova senha"
+const LINK_EXPIRED = window.location.hash.includes('otp_expired') // link já expirou
+
 const TABS = [['today', '✅', 'Hoje', 'Today'], ['week', '📊', 'Semana', 'Week'], ['month', '📅', 'Mês', 'Month'], ['stats', '📈', 'Stats', 'Stats'], ['cfg', '🎯', 'Metas', 'Goals']]
 
 /* ---------- App: decide entre login e painel, conforme a sessão ---------- */
 export default function App() {
   const [lang, setLang] = useState(() => localStorage.getItem('ph_lang') || (navigator.language.startsWith('pt') ? 'pt' : 'en'))
+  const [recovering, setRecovering] = useState(RECOVERY)
   const [session, setSession] = useState(undefined) // undefined = ainda a verificar
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session))
     // Fica a "ouvir" logins e logouts
-    const { data } = supabase.auth.onAuthStateChange((_event, s) => setSession(s))
+    const { data } = supabase.auth.onAuthStateChange((event, s) => { if (event === 'PASSWORD_RECOVERY') setRecovering(true); setSession(s) })
     return () => data.subscription.unsubscribe()
   }, [])
 
@@ -43,8 +48,8 @@ export default function App() {
   return (
     <LangCtx.Provider value={{ lang }}>
       {session === undefined ? null : session
-        ? <Dashboard user={session.user} toggleLang={toggleLang} />
-        : <Auth toggleLang={toggleLang} />}
+        ? (recovering ? <NewPassword onDone={() => setRecovering(false)} /> : <Dashboard user={session.user} toggleLang={toggleLang} />)
+        : <Auth toggleLang={toggleLang} expired={LINK_EXPIRED} />}
     </LangCtx.Provider>
   )
 }
