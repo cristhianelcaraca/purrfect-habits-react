@@ -1,0 +1,21 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: light; }
+body {
+  background: #FFFDF7;
+  background-image: radial-gradient(#E9D5FF 1.5px, transparent 1.5px);
+  background-size: 24px 24px;
+  color: #1E1B4B;
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+@keyframes float { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-6px) } }
+@keyframes hop { 0%,100% { transform: scale(1) } 40% { transform: scale(1.08,.92) } 70% { transform: scale(.95,1.05) translateY(-10px) } }
+.idle { animation: float 3.5s ease-in-out infinite; }
+.happy { animation: hop .6s ease-out; }
+.neo-btn { transition: all .15s; }
+.neo-btn:active { transform: translate(2px,2px); box-shadow: none; }
+.fld { width: 100%; padding: .75rem 1rem; border: 2px solid #1E1B4B; border-radius: 1rem; font-weight: 600; background: #fff; }
+.fld:focus { outline: 2px solid #A855F7; }
