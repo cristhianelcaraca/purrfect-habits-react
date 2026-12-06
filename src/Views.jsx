@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { CATS, key, pad, streakOf, bestStreakOf, hname, MAX_BACK, shiftDay, daysBetween } from './data'
 import { useL } from './i18n'
-import { askPermission, showNotif, canNotify } from './notify'
+import { askPermission, showNotif, canNotify, isIOS, isInstalled } from './notify'
+import { subscribePush, pushStatus } from './push'
+import { canInstall, onInstallChange, promptInstall } from './install'
 
 const card = 'bg-white border-2 border-ink shadow-neo rounded-3xl p-4'
 const catOf = id => CATS.find(c => c.id === id)
@@ -218,10 +220,18 @@ export function Stats({ habits, logs, xp, prizes }) {
 export function Goals({ habits, settings, onGoal, onRem }) {
   const L = useL()
   const [perm, setPerm] = useState(() => (canNotify() ? Notification.permission : ''))
+  const [pushOn, setPushOn] = useState(false) // lembretes com a app fechada ativos?
+  const [pushErr, setPushErr] = useState('')
+  useEffect(() => { pushStatus().then(setPushOn) }, [perm])
   const notif = async () => { // pede autorização e confirma com uma notificação de teste
     const r = await askPermission()
     setPerm(r)
-    if (r === 'granted') showNotif('Purrfect Habits', L('Notificações ativadas! 🐾', 'Notifications enabled! 🐾'))
+    if (r === 'granted') {
+      const err = await subscribePush(L('pt', 'en')) // regista este telemóvel no servidor
+      setPushOn(!err)
+      setPushErr(err === 'no-push' ? L('Este browser não suporta notificações push.', 'This browser does not support push notifications.') : err)
+      showNotif('Purrfect Habits', L('Notificações ativadas! 🐾', 'Notifications enabled! 🐾'))
+    }
   }
   const permMsg = {
     granted: L('✅ Notificações ativadas neste dispositivo.', '✅ Notifications enabled on this device.'),
@@ -245,8 +255,9 @@ export function Goals({ habits, settings, onGoal, onRem }) {
           <h2 className="font-display font-bold text-2xl">🔔 {L('Lembretes', 'Reminders')}</h2>
           <button onClick={notif} className="text-xs font-bold px-3 py-1.5 rounded-full border-2 border-ink bg-sunny-light">{L('Ativar notificações', 'Enable notifications')}</button>
         </div>
-        <p className="text-xs text-slate-500 mb-2">{L('Os lembretes só tocam com a app aberta (no telemóvel, mantém-na aberta ou instalada).', 'Reminders only ring while the app is open (on mobile, keep it open or installed).')}</p>
+        <p className="text-xs text-slate-500 mb-2">{L('Ativa as notificações para receber os lembretes mesmo com a app fechada. No iPhone, a app tem de estar instalada no ecrã inicial.', 'Enable notifications to get reminders even when the app is closed. On iPhone, the app must be installed on the Home Screen.')}</p>
         {permMsg && <p className="text-xs font-bold mb-2">{permMsg}</p>}
+        {perm === 'granted' && <p className="text-xs font-bold mb-2">{pushOn ? L('☁️ Lembretes com a app fechada: ativos.', '☁️ Closed-app reminders: active.') : '⚠️ ' + (pushErr || L('Lembretes com a app fechada ainda não ativos.', 'Closed-app reminders not active yet.'))}</p>}
         <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
           {habits.map(h => (
             <label key={h.id} className="flex items-center justify-between gap-2 text-sm font-semibold">
@@ -257,5 +268,146 @@ export function Goals({ habits, settings, onGoal, onRem }) {
         </div>
       </div>
     </>
+  )
+}
+
+/* ---------- AVATAR (foto ou inicial do nome) ---------- */
+export function Avatar({ profile, className = 'w-8 h-8' }) {
+  return profile.avatar_url
+    ? <img src={profile.avatar_url} alt="" className={`${className} rounded-full object-cover border-2 border-ink`} />
+    : <span className={`${className} rounded-full border-2 border-ink bg-lavender-light flex items-center justify-center font-display font-bold`}>{profile.name.trim()[0]?.toUpperCase()}</span>
+}
+
+/* ---------- JANELA DE CONFIRMAÇÃO ---------- */
+export function Confirm({ title, text, yes, no, onYes, onNo }) {
+  return (
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60 p-4">
+      <div className="bg-cream w-full max-w-sm rounded-3xl border-2 border-ink shadow-neo p-5 text-center space-y-3">
+        <p className="text-4xl">🐱</p>
+        <h3 className="font-display font-bold text-2xl">{title}</h3>
+        <p className="text-sm font-semibold text-slate-600">{text}</p>
+        <div className="flex gap-2 pt-1">
+          <button onClick={onNo} className="flex-1 py-2.5 rounded-2xl border-2 border-ink bg-white font-bold">{no}</button>
+          <button onClick={onYes} className="neo-btn flex-1 py-2.5 rounded-2xl border-2 border-ink bg-coral text-white font-bold shadow-neo-sm">{yes}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// Corta a imagem ao centro (quadrada) e reduz para 256x256 px: ficheiros pequenos e rápidos
+async function resizeImage(file, size = 256) {
+  const bmp = await createImageBitmap(file)
+  const c = document.createElement('canvas')
+  c.width = c.height = size
+  const s = Math.min(bmp.width, bmp.height)
+  c.getContext('2d').drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, size, size)
+  return new Promise(resolve => c.toBlob(resolve, 'image/jpeg', 0.85))
+}
+
+/* ---------- PERFIL ---------- */
+export function Profile({ user, profile, onSave, onAvatar, onPassword, onLogout }) {
+  const L = useL()
+  const [f, setF] = useState({ name: profile.name, birth: profile.birth_date, username: profile.username })
+  const [msg, setMsg] = useState('')
+  const [photoMsg, setPhotoMsg] = useState('') // mensagem junto à foto
+  const [pw, setPw] = useState({ cur: '', n1: '', n2: '' })
+  const [pwMsg, setPwMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  const set = k => e => setF({ ...f, [k]: e.target.value })
+
+  async function saveData(e) {
+    e.preventDefault()
+    if (f.name.trim().length < 2) return setMsg('❌ ' + L('Indica o teu nome.', 'Enter your name.'))
+    if (!f.birth || new Date(f.birth) > new Date() || new Date(f.birth).getFullYear() < 1900) return setMsg('❌ ' + L('Data de nascimento inválida.', 'Invalid date of birth.'))
+    if (!/^[a-zA-Z0-9_]{3,20}$/.test(f.username)) return setMsg('❌ ' + L('Utilizador: 3 a 20 letras, números ou _', 'Username: 3–20 letters, numbers or _'))
+    const r = await onSave({ name: f.name.trim(), birth_date: f.birth, username: f.username.toLowerCase() })
+    setMsg(r === '' ? '✅ ' + L('Dados guardados!', 'Saved!') : '❌ ' + (r === 'taken' ? L('Esse utilizador já existe.', 'That username is already taken.') : r))
+  }
+
+  async function pickPhoto(e) {
+    const file = e.target.files[0]
+    e.target.value = '' // permite escolher o mesmo ficheiro outra vez
+    if (!file) return
+    setBusy(true)
+    try {
+      setPhotoMsg('⏳ ' + L('A enviar a foto…', 'Uploading photo…'))
+      const r = await onAvatar(await resizeImage(file))
+      setPhotoMsg(r ? '❌ ' + r : '✅ ' + L('Foto atualizada!', 'Photo updated!'))
+    } catch { setPhotoMsg('❌ ' + L('Não foi possível usar essa imagem.', 'Could not use that image.')) }
+    setBusy(false)
+  }
+
+  async function removePhoto() {
+    setBusy(true)
+    const r = await onAvatar(null)
+    setPhotoMsg(r ? '❌ ' + r : '✅ ' + L('Foto removida.', 'Photo removed.'))
+    setBusy(false)
+  }
+
+  async function savePw(e) {
+    e.preventDefault()
+    if (!pw.cur) return setPwMsg('❌ ' + L('Indica a senha atual.', 'Enter your current password.'))
+    if (pw.n1.length < 6) return setPwMsg('❌ ' + L('A nova senha precisa de pelo menos 6 caracteres.', 'New password needs at least 6 characters.'))
+    if (pw.n1 !== pw.n2) return setPwMsg('❌ ' + L('As senhas não coincidem.', 'Passwords do not match.'))
+    const r = await onPassword(pw.cur, pw.n1)
+    if (r === '') { setPw({ cur: '', n1: '', n2: '' }); setPwMsg('✅ ' + L('Senha alterada!', 'Password changed!')) }
+    else setPwMsg('❌ ' + (r === 'wrong' ? L('Senha atual incorreta.', 'Current password is wrong.') : r))
+  }
+
+  return (
+    <>
+      <div className={`${card} space-y-3`}>
+        <h2 className="font-display font-bold text-2xl">👤 {L('O meu perfil', 'My profile')}</h2>
+        <div className="flex items-center gap-4">
+          <Avatar profile={profile} className="w-24 h-24 text-3xl" />
+          <div className="space-y-2">
+            <label className={`neo-btn inline-block cursor-pointer text-sm font-bold px-3 py-2 rounded-2xl border-2 border-ink bg-sunny shadow-neo-sm ${busy ? 'opacity-50 pointer-events-none' : ''}`}>
+              <input type="file" accept="image/*" className="hidden" onChange={pickPhoto} />
+              📷 {L('Alterar foto', 'Change photo')}
+            </label>
+            {profile.avatar_url && <button disabled={busy} onClick={removePhoto} className="block text-xs font-bold underline">{L('Remover foto', 'Remove photo')}</button>}
+            {photoMsg && <p role="status" className="text-xs font-bold max-w-[11rem]">{photoMsg}</p>}
+          </div>
+        </div>
+        <form onSubmit={saveData} className="space-y-3">
+          <label className="block text-xs font-bold">{L('Nome', 'Name')}<input className="fld mt-1" maxLength={40} value={f.name} onChange={set('name')} /></label>
+          <label className="block text-xs font-bold">{L('Data de nascimento', 'Date of birth')}<input className="fld mt-1" type="date" value={f.birth} onChange={set('birth')} /></label>
+          <label className="block text-xs font-bold">{L('Nome de utilizador', 'Username')}<input className="fld mt-1" maxLength={20} value={f.username} onChange={set('username')} /></label>
+          <label className="block text-xs font-bold">Email<input className="fld mt-1 opacity-60" value={user.email} disabled /></label>
+          <button className="neo-btn w-full bg-lavender text-white font-display font-bold py-2.5 rounded-2xl border-2 border-ink shadow-neo-sm">{L('Guardar dados', 'Save')}</button>
+          {msg && <p role="status" className="text-sm font-bold">{msg}</p>}
+        </form>
+      </div>
+
+      <form onSubmit={savePw} className={`${card} mt-4 space-y-3`}>
+        <h3 className="font-display font-bold text-xl">🔒 {L('Alterar senha', 'Change password')}</h3>
+        <input className="fld" type="password" autoComplete="current-password" aria-label="Current password" placeholder={L('Senha atual', 'Current password')} value={pw.cur} onChange={e => setPw({ ...pw, cur: e.target.value })} />
+        <input className="fld" type="password" autoComplete="new-password" aria-label="New password" placeholder={L('Nova senha (mín. 6 caracteres)', 'New password (min. 6 characters)')} value={pw.n1} onChange={e => setPw({ ...pw, n1: e.target.value })} />
+        <input className="fld" type="password" autoComplete="new-password" aria-label="Repeat new password" placeholder={L('Repetir nova senha', 'Repeat new password')} value={pw.n2} onChange={e => setPw({ ...pw, n2: e.target.value })} />
+        <button className="neo-btn w-full bg-white font-display font-bold py-2.5 rounded-2xl border-2 border-ink shadow-neo-sm">{L('Alterar senha', 'Change password')}</button>
+        {pwMsg && <p role="status" className="text-sm font-bold">{pwMsg}</p>}
+      </form>
+
+      <InstallCard />
+
+      <button onClick={onLogout} className="neo-btn w-full mt-4 bg-coral-light text-coral-dark font-display font-bold py-3 rounded-2xl border-2 border-ink shadow-neo-sm">⎋ {L('Sair da conta', 'Log out')}</button>
+    </>
+  )
+}
+
+/* ---------- INSTALAR A APP NO ECRÃ INICIAL ---------- */
+function InstallCard() {
+  const L = useL()
+  const [, refresh] = useState(0)
+  useEffect(() => onInstallChange(() => refresh(n => n + 1)), []) // atualiza quando o Android avisa que dá para instalar
+  return (
+    <div className={`${card} mt-4 space-y-2`}>
+      <h3 className="font-display font-bold text-xl">📲 {L('Instalar no telemóvel', 'Install on your phone')}</h3>
+      {isInstalled() ? <p className="text-sm font-bold">✅ {L('App instalada neste dispositivo.', 'App installed on this device.')}</p>
+        : canInstall() ? <button onClick={promptInstall} className="neo-btn w-full bg-sunny font-display font-bold py-2.5 rounded-2xl border-2 border-ink shadow-neo-sm">📲 {L('Instalar app', 'Install app')}</button>
+        : isIOS() ? <p className="text-sm font-semibold">{L('No iPhone: toca em Partilhar → Adicionar ao ecrã principal.', 'On iPhone: tap Share → Add to Home Screen.')}</p>
+        : <p className="text-sm font-semibold">{L('No Android: abre o menu ⋮ do Chrome e escolhe Instalar app (ou Adicionar ao ecrã inicial).', 'On Android: open Chrome’s ⋮ menu and choose Install app (or Add to Home screen).')}</p>}
+    </div>
   )
 }
